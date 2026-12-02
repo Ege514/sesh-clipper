@@ -31,6 +31,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "customVoiceRefWavPath": "",
     "customVoiceHookCmd": "",
     "discordNickMap": {"tunel": "Tünel", "bengal": "Bengal", "ysl": "YSL"},
+    "githubRepo": "",
 }
 
 

@@ -11,6 +11,8 @@ import customtkinter as ctk
 import pystray
 from PIL import Image, ImageDraw
 
+from . import APP_VERSION
+from .auto_updater import check_for_update, download_and_apply_update
 from .coach_manager import SeshCoachManager
 from .coach_memory import CoachMemoryStore
 from .config import (
@@ -220,9 +222,10 @@ class SeshClipperApp:
         self.active_toasts: List[CountdownToast] = []
         self._broadcast_running = False
         self._exiting = False
+        self._pending_update: Optional[Dict] = None
 
         self.root = ctk.CTk()
-        self.root.title("SESH CLIPPER // KORSAN REJİ & SESH KOÇ")
+        self.root.title(f"SESH CLIPPER v{APP_VERSION} // KORSAN REJİ & SESH KOÇ")
         self.root.geometry("610x780")
         self.root.resizable(False, False)
         self.root.configure(fg_color=BG_BLACK)
@@ -233,6 +236,7 @@ class SeshClipperApp:
         self._build_ui()
         self._ensure_coach_initialized()
         self._start_tray()
+        self._check_updates_async()
 
         self.root.after(100, self._process_ui_queue)
         self.root.after(1500, self._refresh_detected_game)
@@ -252,7 +256,7 @@ class SeshClipperApp:
         r1 = ctk.CTkFrame(header, fg_color="transparent", corner_radius=0)
         r1.pack(fill="x", padx=10, pady=(6, 2))
         ctk.CTkLabel(
-            r1, text="📺 SESH CLIPPER // KORSAN REJİ & MGS CODEC", font=("Consolas", 14, "bold"), text_color=ACCENT_GREEN
+            r1, text=f"📺 SESH CLIPPER v{APP_VERSION} // KORSAN REJİ", font=("Consolas", 14, "bold"), text_color=ACCENT_GREEN
         ).pack(side="left")
         self.lbl_live = ctk.CTkLabel(
             r1, text="● BEKLEMEDE", font=("Consolas", 11, "bold"), text_color=ACCENT_AMBER
@@ -266,6 +270,19 @@ class SeshClipperApp:
         self.lbl_game = ctk.CTkLabel(r2, text="OYUN: MASAÜSTÜ", font=("Consolas", 10, "bold"), text_color=TEXT_MAIN)
         self.lbl_game.pack(side="right")
 
+        # Auto-updater banner button inside top bar (shown only when GitHub Releases has newer version)
+        self.btn_update = ctk.CTkButton(
+            header,
+            text="⬇️ YENİ SÜRÜM MEVCUT (GÜNCELLE)",
+            height=26,
+            corner_radius=0,
+            fg_color=ACCENT_AMBER,
+            hover_color=ACCENT_GREEN,
+            text_color=BG_BLACK,
+            font=("Consolas", 11, "bold"),
+            command=self._apply_update_clicked,
+        )
+
         # Tabs
         self.tabs = ctk.CTkTabview(
             shell,
@@ -273,11 +290,13 @@ class SeshClipperApp:
             fg_color=BG_PANEL,
             border_width=1,
             border_color=BORDER_DIM,
-            segmented_button_fg_color="#141414",
+            segmented_button_fg_color="#101010",
             segmented_button_selected_color=ACCENT_GREEN,
             segmented_button_selected_hover_color="#2AD00F",
-            segmented_button_unselected_color="#141414",
-            text_color=BG_BLACK,
+            segmented_button_unselected_color="#1A1A1A",
+            segmented_button_unselected_hover_color="#2A2A2A",
+            text_color="#E4E4E7",
+            command=self._style_tab_buttons,
             height=480,
         )
         self.tabs.pack(fill="x", padx=8, pady=4)
@@ -289,6 +308,7 @@ class SeshClipperApp:
         self._build_rec_tab(t_rec)
         self._build_coach_tab(t_coach)
         self._build_memory_tab(t_mem)
+        self._style_tab_buttons()
 
         # Bottom action buttons
         actions = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
@@ -769,8 +789,62 @@ class SeshClipperApp:
             elif kind == "quit":
                 self._quit_app()
                 return
+            elif kind == "update_ready":
+                self._pending_update = payload
+                ver = payload.get("version", "")
+                self.btn_update.configure(
+                    text=f"⬇️ YENİ SÜRÜM MEVCUT ({ver}) — GÜNCELLE"
+                )
+                self.btn_update.pack(fill="x", padx=10, pady=(0, 6))
+                self._append_log(f"🆕 GitHub'da yeni sürüm bulundu: {ver}")
+            elif kind == "update_apply_quit":
+                self._quit_app()
+                return
+            elif kind == "update_reset":
+                self.btn_update.configure(
+                    state="normal", text="⬇️ YENİ SÜRÜM MEVCUT (GÜNCELLE)"
+                )
 
         self.root.after(100, self._process_ui_queue)
+
+    def _style_tab_buttons(self, *_args) -> None:
+        try:
+            active = self.tabs.get()
+            for name, btn in self.tabs._segmented_button._buttons_dict.items():
+                is_sel = name == active
+                btn.configure(
+                    fg_color=ACCENT_GREEN if is_sel else "#1A1A1A",
+                    text_color=BG_BLACK if is_sel else "#E4E4E7",
+                )
+        except Exception:
+            pass
+
+    def _check_updates_async(self) -> None:
+        def _worker() -> None:
+            info = check_for_update(self.config)
+            if info:
+                self.ui_queue.put(("update_ready", info))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_update_clicked(self) -> None:
+        if not self._pending_update:
+            return
+        url = str(self._pending_update.get("downloadUrl", ""))
+        if not url:
+            return
+        self.btn_update.configure(state="disabled", text="⬇️ İNDİRİLİYOR VE YENİDEN BAŞLATILIYOR...")
+
+        def _do() -> None:
+            ok = download_and_apply_update(
+                url, lambda msg: self.ui_queue.put(("status", msg))
+            )
+            if ok:
+                self.ui_queue.put(("update_apply_quit", None))
+            else:
+                self.ui_queue.put(("update_reset", None))
+
+        threading.Thread(target=_do, daemon=True).start()
 
     def _show_countdown_toast(
         self, clip_meta: Dict, cancel_cb: Callable[[str], None]

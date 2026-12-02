@@ -1,1 +1,1 @@
-"""Sesh Clipper — Lightweight Pirate Broadcast Replay & Auto-Clip Engine."""
+APP_VERSION = "1.0.1"
