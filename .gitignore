@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+models/
+*.spec
+config.json
+upload_queue.json
+coach_memory.json
+*.mp4
+*.wav
+*.mp3
